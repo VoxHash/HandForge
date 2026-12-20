@@ -27,6 +27,7 @@ class Job:
     prefer_external_cover: bool = False
     normalize_lufs: bool = False
     target_lufs: float = -14.0
+    loudnorm_two_pass: bool = False  # measure first, then linear loudnorm
     # Advanced audio filters (FFmpeg equalizer / acompressor / alimiter / afftdn)
     eq_enabled: bool = False
     eq_bass: float = 0.0
@@ -116,6 +117,7 @@ class Job:
             "prefer_external_cover": self.prefer_external_cover,
             "normalize_lufs": self.normalize_lufs,
             "target_lufs": self.target_lufs,
+            "loudnorm_two_pass": self.loudnorm_two_pass,
             "eq_enabled": self.eq_enabled,
             "eq_bass": self.eq_bass,
             "eq_mid": self.eq_mid,

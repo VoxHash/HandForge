@@ -56,6 +56,7 @@ def load_settings() -> Dict[str, Any]:
         "on_exists": "overwrite",
         "normalize_lufs": False,
         "target_lufs": -14.0,
+        "loudnorm_two_pass": False,
         # Advanced audio filters (disabled by default — see util/audio_filters.py)
         "eq_enabled": False,
         "eq_bass": 0.0,

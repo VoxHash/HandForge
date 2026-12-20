@@ -3,8 +3,9 @@
 import os
 import subprocess
 import shutil
+import time
 from pathlib import Path
-from typing import Optional, Dict, Any, List
+from typing import Callable, Optional, Dict, Any, List
 
 
 def find_ffmpeg() -> Optional[str]:
@@ -250,6 +251,8 @@ def build_ffmpeg_cmd(
     video_stabilize_rx: int = 16,
     video_stabilize_ry: int = 16,
     video_stabilize_edge: str = "mirror",
+    # Two-pass loudnorm stats from measure_loudnorm(); None = single-pass loudnorm
+    loudnorm_measured: Optional[Dict[str, float]] = None,
 ) -> List[str]:
     """Build FFmpeg command for audio or video conversion."""
     
@@ -284,6 +287,7 @@ def build_ffmpeg_cmd(
                 denoise_nr=denoise_nr,
                 denoise_nf=denoise_nf,
                 denoise_track_noise=denoise_track_noise,
+                loudnorm_measured=loudnorm_measured,
             )
         )
         if af:
@@ -757,6 +761,115 @@ def build_ffmpeg_cmd(
     cmd.extend(["-y", dst])  # -y to overwrite
     
     return cmd
+
+
+def build_loudnorm_measure_cmd(
+    src: str,
+    fmt: str,
+    *,
+    target_lufs: float = -14.0,
+    extract_audio_only: bool = False,
+    reduce_size: bool = False,
+    audio_track: Optional[int] = None,
+    trim_start: Optional[float] = None,
+    trim_end: Optional[float] = None,
+    fade_in: Optional[float] = None,
+    fade_out: Optional[float] = None,
+    video_trim_start: Optional[float] = None,
+    video_trim_end: Optional[float] = None,
+    **audio_filter_kwargs: Any,
+) -> List[str]:
+    """Build the loudnorm analysis pass (first of two) for a conversion.
+
+    Decodes the same audio stream, time window, and pre-loudnorm filter chain as
+    :func:`build_ffmpeg_cmd`, ending in ``loudnorm=print_format=json`` to ``-f null``.
+    """
+    from .audio_filters import build_audio_filter_graph, join_audio_filters
+
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg:
+        raise RuntimeError("FFmpeg not found. Please install FFmpeg and ensure it's on PATH.")
+
+    dst_is_video = is_video_file(f"out.{fmt}")
+    should_extract_audio = (
+        extract_audio_only or (is_video_file(src) and not dst_is_video)
+    ) and not reduce_size
+    video_output = dst_is_video and not should_extract_audio
+
+    cmd = [ffmpeg, "-hide_banner", "-nostats"]
+    if video_trim_start is not None:
+        cmd.extend(["-ss", str(video_trim_start)])
+    cmd.extend(["-i", src])
+    if video_trim_end is not None and video_trim_start is not None:
+        cmd.extend(["-t", str(video_trim_end - video_trim_start)])
+    elif video_trim_end is not None:
+        cmd.extend(["-t", str(video_trim_end)])
+
+    if video_output:
+        track = audio_track if audio_track is not None and audio_track >= 0 else 0
+        cmd.extend(["-map", f"0:a:{track}"])
+    else:
+        cmd.append("-vn")
+        if trim_start is not None or trim_end is not None:
+            start = trim_start if trim_start is not None else 0
+            if trim_end is not None:
+                cmd.extend(["-ss", str(start), "-t", str(trim_end - start)])
+            else:
+                cmd.extend(["-ss", str(start)])
+    cmd.extend(["-sn", "-dn"])
+
+    af = join_audio_filters(
+        build_audio_filter_graph(
+            fade_in=fade_in,
+            fade_out=fade_out,
+            normalize_lufs=True,
+            target_lufs=target_lufs,
+            loudnorm_print_json=True,
+            **audio_filter_kwargs,
+        )
+    )
+    cmd.extend(["-af", af, "-f", "null", "-"])
+    return cmd
+
+
+def measure_loudnorm(
+    cmd: List[str],
+    *,
+    should_stop: Optional[Callable[[], bool]] = None,
+    timeout: float = 3600.0,
+) -> Optional[Dict[str, float]]:
+    """Run a :func:`build_loudnorm_measure_cmd` pass and return second-pass stats.
+
+    Returns ``None`` when FFmpeg fails, times out, is stopped, or prints no usable
+    stats; callers then keep single-pass loudnorm.
+    """
+    from .audio_filters import parse_loudnorm_json
+
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            stdin=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+    except OSError:
+        return None
+
+    deadline = time.monotonic() + timeout
+    stderr = b""
+    while True:
+        try:
+            _, stderr = proc.communicate(timeout=0.5)
+            break
+        except subprocess.TimeoutExpired:
+            if (should_stop and should_stop()) or time.monotonic() > deadline:
+                proc.kill()
+                proc.communicate()
+                return None
+    if proc.returncode != 0:
+        return None
+    return parse_loudnorm_json(stderr.decode("utf-8", errors="replace"))
 
 
 def find_external_cover(src: str) -> Optional[str]:

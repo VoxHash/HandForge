@@ -390,6 +390,7 @@ Configure EBU R128 normalization:
 2. Enable loudness normalization
 3. Set target LUFS value
 4. Default: -14.0 LUFS
+5. Optional: enable **Two-pass** to measure each file first and normalize linearly (more accurate, no dynamic pumping; decodes audio twice). The job log shows the measured LUFS / true peak / LRA.
 
 ### Advanced Audio Filters
 

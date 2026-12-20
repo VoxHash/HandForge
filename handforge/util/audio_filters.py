@@ -7,6 +7,8 @@ All advanced filters default to disabled so existing encode paths are unchanged.
 
 from __future__ import annotations
 
+import json
+import math
 from typing import Any, Dict, List, Optional
 
 # Sensible defaults (FFmpeg-aligned where applicable).
@@ -74,10 +76,14 @@ def build_audio_filter_graph(
     denoise_nr: float = 12.0,
     denoise_nf: float = -50.0,
     denoise_track_noise: bool = True,
+    loudnorm_measured: Optional[Dict[str, float]] = None,
+    loudnorm_print_json: bool = False,
 ) -> List[str]:
     """Return ordered FFmpeg audio filter fragments (empty when nothing enabled).
 
     Order: denoise → EQ → compressor → limiter → fade → loudnorm.
+    ``loudnorm_measured`` (from :func:`parse_loudnorm_json`) switches loudnorm to
+    the linear second pass; ``loudnorm_print_json`` makes it the analysis pass.
     """
     filters: List[str] = []
 
@@ -132,9 +138,58 @@ def build_audio_filter_graph(
         filters.append(f"afade=t=out:st=0:d={fade_out}")
 
     if normalize_lufs:
-        filters.append(f"loudnorm=I={target_lufs}:TP=-1.5:LRA=11")
+        loudnorm = f"loudnorm=I={target_lufs}:TP=-1.5:LRA=11"
+        if loudnorm_measured:
+            loudnorm += (
+                f":measured_I={loudnorm_measured['measured_I']:.2f}"
+                f":measured_TP={loudnorm_measured['measured_TP']:.2f}"
+                f":measured_LRA={loudnorm_measured['measured_LRA']:.2f}"
+                f":measured_thresh={loudnorm_measured['measured_thresh']:.2f}"
+                f":offset={loudnorm_measured['offset']:.2f}"
+                ":linear=true"
+            )
+        elif loudnorm_print_json:
+            loudnorm += ":print_format=json"
+        filters.append(loudnorm)
 
     return filters
+
+
+# loudnorm JSON key → (second-pass option, FFmpeg AVOption min, max) from af_loudnorm.c.
+_LOUDNORM_MEASURE_KEYS = (
+    ("input_i", "measured_I", -99.0, 0.0),
+    ("input_tp", "measured_TP", -99.0, 99.0),
+    ("input_lra", "measured_LRA", 0.0, 99.0),
+    ("input_thresh", "measured_thresh", -99.0, 0.0),
+    ("target_offset", "offset", -99.0, 99.0),
+)
+
+
+def parse_loudnorm_json(stderr_text: str) -> Optional[Dict[str, float]]:
+    """Parse the ``loudnorm=print_format=json`` block from FFmpeg stderr.
+
+    Returns second-pass option values, or ``None`` when the stats are missing or
+    unusable (e.g. ``-inf`` for silent input), so callers fall back to single pass.
+    """
+    text = stderr_text or ""
+    end = text.rfind("}")
+    start = text.rfind("{", 0, end) if end != -1 else -1
+    if start == -1:
+        return None
+    try:
+        data = json.loads(text[start : end + 1])
+    except ValueError:
+        return None
+    out: Dict[str, float] = {}
+    for key, option, low, high in _LOUDNORM_MEASURE_KEYS:
+        try:
+            value = float(data[key])
+        except (KeyError, TypeError, ValueError):
+            return None
+        if not math.isfinite(value) or not (low <= value <= high):
+            return None
+        out[option] = value
+    return out
 
 
 def join_audio_filters(filters: List[str]) -> Optional[str]:
