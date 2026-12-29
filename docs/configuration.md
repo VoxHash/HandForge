@@ -262,11 +262,14 @@ EBU R128 loudness normalization settings:
 ```json
 {
   "normalize_lufs": false,
-  "target_lufs": -14.0
+  "target_lufs": -14.0,
+  "loudnorm_two_pass": false
 }
 ```
 
-**Default**: false (disabled), -14.0 LUFS
+**Default**: false (disabled), -14.0 LUFS, single pass
+
+`loudnorm_two_pass` runs FFmpeg's documented two-pass `loudnorm` workflow: an analysis pass (`print_format=json`, output discarded) over the same audio stream, trim window and pre-loudnorm filters, then the encode with `measured_I` / `measured_TP` / `measured_LRA` / `measured_thresh` / `offset` and `linear=true`. FFmpeg applies a linear gain when the measured range and true peak allow it, otherwise it uses dynamic mode. If the analysis pass fails or the input is silent, the job uses single-pass `loudnorm`. Each file's audio is decoded twice.
 
 ### Advanced Audio Filters
 

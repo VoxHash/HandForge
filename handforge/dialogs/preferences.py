@@ -220,6 +220,13 @@ class PreferencesDialog(QDialog):
         self.target_lufs_spin.setSuffix(" LUFS")
         self.target_lufs_spin.setToolTip("Target loudness level (default: -14.0 LUFS)")
         norm_layout.addRow("Target LUFS:", self.target_lufs_spin)
+
+        self.loudnorm_two_pass_check = QCheckBox("Two-pass (measure first, then normalize linearly)")
+        self.loudnorm_two_pass_check.setToolTip(
+            "Analyze each file with FFmpeg loudnorm first, then apply the measured values "
+            "for accurate EBU R128 loudness without dynamic pumping. Decodes the audio twice."
+        )
+        norm_layout.addRow("", self.loudnorm_two_pass_check)
         
         layout.addWidget(norm_group)
 
@@ -922,6 +929,7 @@ class PreferencesDialog(QDialog):
         # Audio
         self.normalize_check.setChecked(self.settings.get("normalize_lufs", False))
         self.target_lufs_spin.setValue(self.settings.get("target_lufs", -14.0))
+        self.loudnorm_two_pass_check.setChecked(self.settings.get("loudnorm_two_pass", False))
         self.eq_enabled_check.setChecked(self.settings.get("eq_enabled", False))
         self.eq_bass_spin.setValue(self.settings.get("eq_bass", 0.0))
         self.eq_mid_spin.setValue(self.settings.get("eq_mid", 0.0))
@@ -1082,6 +1090,7 @@ class PreferencesDialog(QDialog):
         # Audio
         settings["normalize_lufs"] = self.normalize_check.isChecked()
         settings["target_lufs"] = self.target_lufs_spin.value()
+        settings["loudnorm_two_pass"] = self.loudnorm_two_pass_check.isChecked()
         settings["eq_enabled"] = self.eq_enabled_check.isChecked()
         settings["eq_bass"] = self.eq_bass_spin.value()
         settings["eq_mid"] = self.eq_mid_spin.value()
@@ -1224,6 +1233,7 @@ class PreferencesDialog(QDialog):
                 "codec_threads": {"mp3": 1, "aac": 1, "flac": 1},
                 "normalize_lufs": False,
                 "target_lufs": -14.0,
+                "loudnorm_two_pass": False,
                 "eq_enabled": False,
                 "eq_bass": 0.0,
                 "eq_mid": 0.0,

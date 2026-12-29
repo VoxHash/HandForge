@@ -205,6 +205,7 @@ def build_job(
         prefer_external_cover=settings.get("prefer_external_cover", False),
         normalize_lufs=settings.get("normalize_lufs", False),
         target_lufs=settings.get("target_lufs", -14.0),
+        loudnorm_two_pass=bool(settings.get("loudnorm_two_pass", False)),
         eq_enabled=bool(_af("eq_enabled", False)),
         eq_bass=float(_af("eq_bass", 0.0)),
         eq_mid=float(_af("eq_mid", 0.0)),

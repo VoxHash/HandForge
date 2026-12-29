@@ -11,7 +11,15 @@ from .models import Job
 from .native_scheduler import estimate_job_rss_mb, recommend_parallel
 from .progress import ProgressTracker
 from ..util.errors import format_actionable_error
-from ..util.ffmpeg import build_ffmpeg_cmd, run_ffmpeg, out_path, is_video_file
+from ..util.audio_filters import audio_filter_kwargs_from_mapping
+from ..util.ffmpeg import (
+    build_ffmpeg_cmd,
+    build_loudnorm_measure_cmd,
+    is_video_file,
+    measure_loudnorm,
+    out_path,
+    run_ffmpeg,
+)
 from ..util.hwaccel import is_hw_encoder
 
 # Platform-specific imports for non-blocking I/O
@@ -37,6 +45,7 @@ class Worker(QThread):
         self._stopped = False
         self._mutex = QMutex()
         self._wait_condition = QWaitCondition()
+        self._loudnorm_measured: Optional[Dict[str, float]] = None
     
     def pause(self):
         """Pause the worker."""
@@ -204,7 +213,46 @@ class Worker(QThread):
             audio_track=self.job.audio_track,
             hw_accel=pref,
             force_software=force_software,
+            loudnorm_measured=self._loudnorm_measured,
         )
+
+    def _measure_loudness(self) -> Optional[Dict[str, float]]:
+        """Run the loudnorm analysis pass; None keeps single-pass loudnorm."""
+        job = self.job
+        try:
+            cmd = build_loudnorm_measure_cmd(
+                job.src,
+                job.format,
+                target_lufs=job.target_lufs,
+                extract_audio_only=job.extract_audio_only,
+                reduce_size=job.reduce_size,
+                audio_track=job.audio_track,
+                trim_start=job.trim_start,
+                trim_end=job.trim_end,
+                fade_in=job.fade_in,
+                fade_out=job.fade_out,
+                video_trim_start=job.video_trim_start,
+                video_trim_end=job.video_trim_end,
+                **audio_filter_kwargs_from_mapping(job.to_dict()),
+            )
+        except RuntimeError as exc:
+            self.sig_log.emit(self.wid, f"Loudness analysis skipped: {exc}")
+            return None
+        self.sig_log.emit(self.wid, "Loudness analysis (loudnorm pass 1 of 2)...")
+        measured = measure_loudnorm(cmd, should_stop=lambda: self._stopped)
+        if measured is None:
+            if not self._stopped:
+                self.sig_log.emit(
+                    self.wid,
+                    "Loudness analysis gave no usable stats; using single-pass loudnorm",
+                )
+            return None
+        self.sig_log.emit(
+            self.wid,
+            "Measured {measured_I:.2f} LUFS, {measured_TP:.2f} dBTP, "
+            "LRA {measured_LRA:.2f} LU; applying linear loudnorm".format(**measured),
+        )
+        return measured
 
     @staticmethod
     def _video_codec_from_cmd(cmd: List[str]) -> Optional[str]:
@@ -306,6 +354,13 @@ class Worker(QThread):
 
             # Plugin pre-convert hooks may adjust job fields before FFmpeg runs.
             self._run_plugin_hooks(phase="pre", dst=dst, success=True)
+
+            self._loudnorm_measured = None
+            if self.job.normalize_lufs and self.job.loudnorm_two_pass:
+                self._loudnorm_measured = self._measure_loudness()
+                if self._stopped:
+                    self._fail("Stopped by user")
+                    return
             
             # For two-pass encoding, first pass outputs to null device
             first_pass_dst = dst

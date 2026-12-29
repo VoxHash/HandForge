@@ -1128,6 +1128,7 @@ class MainWindow(QMainWindow):
             job.prefer_external_cover = self.settings.get("prefer_external_cover", False)
             job.normalize_lufs = self.settings.get("normalize_lufs", False)
             job.target_lufs = self.settings.get("target_lufs", -14.0)
+            job.loudnorm_two_pass = self.settings.get("loudnorm_two_pass", False)
             job.eq_enabled = self.settings.get("eq_enabled", False)
             job.eq_bass = self.settings.get("eq_bass", 0.0)
             job.eq_mid = self.settings.get("eq_mid", 0.0)
